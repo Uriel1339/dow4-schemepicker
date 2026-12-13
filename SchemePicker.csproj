@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>DoW4.SchemePicker</AssemblyName>
+    <RootNamespace>DoW4.SchemePicker</RootNamespace>
+    <Version>0.2.1</Version>
+    <Product>DoW4 Scheme Picker</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The auto-updater is its own project (a preloader patcher) in Updater/. -->
+    <Compile Remove="Updater/**" />
+    <None Remove="Updater/**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The game's texts: names of its own schemes (subfaction_<id>). -->
+    <Reference Include="KingArt.localization.Internal"><HintPath>$(Interop)\KingArt.localization.Internal.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.localization.Public"><HintPath>$(Interop)\KingArt.localization.Public.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

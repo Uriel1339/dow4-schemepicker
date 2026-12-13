@@ -1,0 +1,906 @@
+using Assets.Code.ArmyPainter;
+using Assets.Code.ArmyPainter.Serialization;
+using Assets.Code.UI.com.kingart.dow.ui.Party;
+using HarmonyLib;
+using Il2CppInterop.Runtime;
+using KingArt.BattleLib.Config;
+using KingArt.BattleLib.Config.OperatorConfigs;
+using KingArt.UI.ViewModels;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+using Object = UnityEngine.Object;
+
+namespace DoW4.SchemePicker;
+
+/// <summary>The lobby's view model, captured when it fills its player slots.</summary>
+[HarmonyPatch]
+internal static class LobbyHook
+{
+  // The game keeps more than one lobby view model (the party widget's and the match's): every one seen, and the one
+  // whose slots are filled (a game setup slot assigned) is the lobby on screen.
+  static readonly List<PartyLobbyViewModel> Seen = new();
+
+  internal static PartyLobbyViewModel? Lobby
+  {
+    get
+    {
+      PartyLobbyViewModel? best = null;
+      var bestCount = 0;
+      for (var i = Seen.Count - 1; i >= 0; i--)
+      {
+        var vm = Seen[i];
+        if (vm == null || vm.WasCollected)
+        {
+          Seen.RemoveAt(i);
+          continue;
+        }
+        var n = 0;
+        try
+        {
+          var slots = vm.PlayerSlots;
+          for (var k = 0; slots != null && k < slots.Count; k++)
+          {
+            n += slots[k]?.AssignedSetupSlot != null ? 1 : 0;
+          }
+        }
+        catch (Exception)
+        {
+        }
+        if (n > bestCount)
+        {
+          bestCount = n;
+          best = vm;
+        }
+      }
+      return best;
+    }
+  }
+
+  static void See(PartyLobbyViewModel vm)
+  {
+    if (!Seen.Any(x => x.Pointer == vm.Pointer))
+    {
+      Seen.Add(vm);
+    }
+  }
+
+  [HarmonyPostfix, HarmonyPatch(typeof(PartyLobbyViewModel), nameof(PartyLobbyViewModel.RefreshPlayerSlots))]
+  static void Refreshed(PartyLobbyViewModel __instance) => See(__instance);
+
+  [HarmonyPostfix, HarmonyPatch(typeof(PartyLobbyViewModel), nameof(PartyLobbyViewModel.OrderPlayerSlotsByLobbySlotOrderId))]
+  static void Ordered(PartyLobbyViewModel __instance) => See(__instance);
+}
+
+/// <summary>The battle is set up: every AI army with a picked scheme gets it again, whatever the setup did in between.</summary>
+[HarmonyPatch]
+internal static class AiSetup
+{
+  [HarmonyPrefix, HarmonyPatch(typeof(KingArt.Application.LoadingManager), nameof(KingArt.Application.LoadingManager.SetupBattleSlots))]
+  static void Setup(BattleSetup battleSetup)
+  {
+    try
+    {
+      var slots = battleSetup?.Slots;
+      for (var i = 0; slots != null && i < slots.Count; i++)
+      {
+        var s = slots[i];
+        if (s.AIType == AIType.Skirmish && Picker.AiChosen.TryGetValue(s.BattleSlotId.ToString(), out var c) && c.Faction == s.ChosenFaction)
+        {
+          s.SetSchemeIdentifier = c.Id;
+          Plugin.Logger.LogInfo($"Scheme Picker: AI army in slot {s.BattleSlotId} ({s.ChosenFaction}) wears {c.Id}");
+        }
+      }
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning("Scheme Picker: battle setup: " + e.Message);
+    }
+  }
+}
+
+internal sealed class Driver : MonoBehaviour
+{
+  public Driver(IntPtr ptr) : base(ptr)
+  {
+  }
+
+  static string _lastError = "";
+
+  void Update()
+  {
+    try
+    {
+      Picker.Tick();
+      Bridge.Tick();
+    }
+    catch (Exception e)
+    {
+      if (e.Message != _lastError)
+      {
+        _lastError = e.Message;
+        Plugin.Logger.LogWarning("Scheme Picker: " + e);
+      }
+    }
+  }
+}
+
+/// <summary>
+/// The Scheme column. The lobby (MenuModule_PartyLobby) has a header row (ColumnLabelContainer) and one row per slot
+/// (BattleSlotRowContainerNew), each a HorizontalLayoutGroup: location, colour, team, faction and hero, player. A cell
+/// of 182 goes in after colour in the header and every row; the player column gives up the same width. The rows follow
+/// the lobby view model's PlayerSlots in order; the local player's row gets the button.
+/// </summary>
+internal static class Picker
+{
+  const float CellWidth = 300f;
+  const string HeaderName = "SchemePickerColumnLabel";
+  const string CellName = "SchemePickerItem";
+
+  static Transform? _lobby;
+  static GameObject? _list;
+  static RectTransform? _listRect;
+  static Canvas? _canvas;
+  static TMP_FontAsset? _font;
+  static float _next;
+  internal static Faction ListFaction;
+  // The AI army whose list is open (null: your own row's list).
+  static BattleSetup.Slot? _listAi;
+
+  /// <summary>
+  /// Schemes picked for AI armies (Kekkle on Nexus, Dec 13: "I can choose my own scheme, but I can't do the same for any
+  /// of the AIs"), by battle slot: the slot's SetSchemeIdentifier carries the scheme into the battle, and AiSetup sets
+  /// it again when the battle is set up. Single-player skirmish only. Kept for the session: the next skirmish's AI in
+  /// the same slot and faction wears it again.
+  /// </summary>
+  internal static readonly Dictionary<string, (Faction Faction, string Id)> AiChosen = new();
+  const string GameColours = "The game's colours";
+  internal static string Status = "";
+  internal static readonly List<(string Id, string Title, bool Yours, bool Freehand, bool Active)> Shown = new();
+
+  static ArmyPainterSchemeService? Service
+  {
+    get
+    {
+      try
+      {
+        return IArmyPainterSchemeService.Instance?.TryCast<ArmyPainterSchemeService>();
+      }
+      catch (Exception)
+      {
+        return null;
+      }
+    }
+  }
+
+  internal static void Tick()
+  {
+    // A click outside the open list closes it.
+    if (_list != null && _list.activeSelf && UnityEngine.InputSystem.Mouse.current is { } mouse && mouse.leftButton.wasPressedThisFrame
+      && _listRect != null && !RectTransformUtility.RectangleContainsScreenPoint(_listRect, mouse.position.ReadValue(), _canvas?.worldCamera))
+    {
+      CloseList();
+    }
+    if (Time.unscaledTime < _next)
+    {
+      return;
+    }
+    _next = Time.unscaledTime + 0.25f;
+    var lobby = FindLobby();
+    if (lobby == null)
+    {
+      CloseList();
+      return;
+    }
+    if (!Plugin.Cfg.Enabled.Value)
+    {
+      CloseList();
+      return;
+    }
+    EnsureHeader(lobby);
+    EnsureRows(lobby);
+  }
+
+  static Transform? FindLobby()
+  {
+    if (_lobby == null || _lobby.WasCollected)
+    {
+      _lobby = GameObject.Find("PartyLobby/MenuModule_PartyLobby")?.transform;
+    }
+    return _lobby != null && !_lobby.WasCollected && _lobby.gameObject.activeInHierarchy ? _lobby : null;
+  }
+
+  static T Add<T>(GameObject go) where T : Component => go.AddComponent(Il2CppType.Of<T>()).Cast<T>();
+
+  static RectTransform Node(string name, Transform parent)
+  {
+    var go = new GameObject(name);
+    go.transform.SetParent(parent, false);
+    return Add<RectTransform>(go);
+  }
+
+  static LayoutElement LayoutOf(GameObject go) => go.GetComponent<LayoutElement>() ?? Add<LayoutElement>(go);
+
+  /// <summary>A cell's width, for a layout that sizes children by their layout elements or by their own rects.</summary>
+  static void SetWidth(RectTransform r, float width, float height)
+  {
+    var l = LayoutOf(r.gameObject);
+    l.preferredWidth = l.minWidth = width;
+    l.flexibleWidth = 0;
+    if (height > 0)
+    {
+      l.preferredHeight = height;
+    }
+    r.sizeDelta = new Vector2(width, height > 0 ? height : r.sizeDelta.y);
+  }
+
+  /// <summary>A text in the lobby's own font and style (copied from one of its labels).</summary>
+  static TextMeshProUGUI Text(Transform parent, string text, TextMeshProUGUI? like, float size)
+  {
+    var r = Node("Text", parent);
+    r.anchorMin = Vector2.zero;
+    r.anchorMax = Vector2.one;
+    r.offsetMin = new Vector2(10, 0);
+    r.offsetMax = new Vector2(-10, 0);
+    var t = Add<TextMeshProUGUI>(r.gameObject);
+    _font ??= like?.font;
+    if (_font != null)
+    {
+      t.font = _font;
+    }
+    if (like != null)
+    {
+      t.fontStyle = like.fontStyle;
+      t.color = like.color;
+      t.characterSpacing = like.characterSpacing;
+    }
+    t.fontSize = size;
+    t.alignment = TextAlignmentOptions.Center;
+    t.enableWordWrapping = false;
+    t.overflowMode = TextOverflowModes.Ellipsis;
+    t.raycastTarget = false;
+    t.text = text;
+    return t;
+  }
+
+  // ---- Header ----
+
+  static void EnsureHeader(Transform lobby)
+  {
+    var labels = lobby.Find("ColumnLabelContainer");
+    var colour = labels?.Find("ColorDropdownColumnLabel");
+    if (labels == null || colour == null || labels.Find(HeaderName) != null)
+    {
+      return;
+    }
+    var like = colour.GetComponentInChildren<TextMeshProUGUI>(true);
+    var cell = Node(HeaderName, labels);
+    cell.SetSiblingIndex(colour.GetSiblingIndex() + 1);
+    SetWidth(cell, CellWidth, colour.GetComponent<RectTransform>().rect.height);
+    Text(cell, "SCHEME", like, like != null ? like.fontSize : 28f);
+    Shrink(labels.Find("BattleSlotColumnLabel"));
+  }
+
+  /// <summary>The last column gives up the new cell's width.</summary>
+  static void Shrink(Transform? t)
+  {
+    if (t == null)
+    {
+      return;
+    }
+    var r = t.GetComponent<RectTransform>();
+    var l = LayoutOf(t.gameObject);
+    var w = l.preferredWidth > 0 ? l.preferredWidth : r.rect.width;
+    var to = Mathf.Max(200f, w - CellWidth);
+    l.preferredWidth = to;
+    if (l.minWidth > to)
+    {
+      l.minWidth = to;
+    }
+    r.sizeDelta = new Vector2(to, r.sizeDelta.y);
+  }
+
+  // ---- Rows ----
+
+  static void EnsureRows(Transform lobby)
+  {
+    var container = lobby.Find("ScrollContainer/ScrollContentContainer/BattleSlotsContainer");
+    var slots = LobbyHook.Lobby?.PlayerSlots;
+    if (container == null)
+    {
+      return;
+    }
+    var index = 0;
+    for (var i = 0; i < container.childCount; i++)
+    {
+      var row = container.GetChild(i);
+      if (!row.gameObject.activeSelf || !row.name.StartsWith("BattleSlotRow"))
+      {
+        continue;
+      }
+      PlayerSlotViewModel? slot = null;
+      try
+      {
+        slot = slots != null && index < slots.Count ? slots[index] : null;
+      }
+      catch (Exception)
+      {
+      }
+      index++;
+      var cell = row.Find(CellName) ?? MakeCell(row);
+      if (cell == null)
+      {
+        continue;
+      }
+      Fill(cell, slot);
+    }
+  }
+
+  static Transform? MakeCell(Transform row)
+  {
+    var colour = row.Find("ColorDropdownItem");
+    if (colour == null)
+    {
+      return null;
+    }
+    var cell = Node(CellName, row);
+    cell.SetSiblingIndex(colour.GetSiblingIndex() + 1);
+    var colourRect = colour.GetComponent<RectTransform>();
+    SetWidth(cell, CellWidth, colourRect.rect.height > 0 ? colourRect.rect.height : 100f);
+    // The cell looks like the colour cell: its background and frame sprites.
+    var bg = Add<Image>(cell.gameObject);
+    if (colour.Find("ObjectBG")?.GetComponent<Image>() is { } colourBg)
+    {
+      bg.sprite = colourBg.sprite;
+      bg.type = colourBg.type;
+      bg.color = colourBg.color;
+      bg.pixelsPerUnitMultiplier = colourBg.pixelsPerUnitMultiplier;
+    }
+    else
+    {
+      bg.color = new Color(0.08f, 0.08f, 0.09f, 0.9f);
+    }
+    var button = Node("Button", cell);
+    button.anchorMin = Vector2.zero;
+    button.anchorMax = Vector2.one;
+    button.offsetMin = new Vector2(4, 8);
+    button.offsetMax = new Vector2(-4, -8);
+    var frame = Add<Image>(button.gameObject);
+    if (colour.GetComponentsInChildren<Image>(true).FirstOrDefault(x => x.name == "Frame") is { } colourFrame)
+    {
+      frame.sprite = colourFrame.sprite;
+      frame.type = colourFrame.type;
+      frame.color = colourFrame.color;
+      frame.pixelsPerUnitMultiplier = colourFrame.pixelsPerUnitMultiplier;
+    }
+    else
+    {
+      frame.color = new Color(0.55f, 0.45f, 0.25f, 0.6f);
+    }
+    var b = Add<Button>(button.gameObject);
+    b.targetGraphic = frame;
+    var rowRef = row;
+    b.onClick.AddListener((UnityEngine.Events.UnityAction)(() => Clicked(rowRef)));
+    var like = row.Find("TeamDropdownItem")?.GetComponentsInChildren<TextMeshProUGUI>(true).FirstOrDefault();
+    Text(button, "", like, 24f).name = "Label";
+    Shrink(row.Find("BasePlayerInformation"));
+    return cell;
+  }
+
+  static PlayerSlotViewModel? SlotOf(Transform row)
+  {
+    var container = row.parent;
+    var slots = LobbyHook.Lobby?.PlayerSlots;
+    if (container == null || slots == null)
+    {
+      return null;
+    }
+    var index = 0;
+    for (var i = 0; i < container.childCount; i++)
+    {
+      var r = container.GetChild(i);
+      if (!r.gameObject.activeSelf || !r.name.StartsWith("BattleSlotRow"))
+      {
+        continue;
+      }
+      if (r.Pointer == row.Pointer)
+      {
+        return index < slots.Count ? slots[index] : null;
+      }
+      index++;
+    }
+    return null;
+  }
+
+  static Faction? FactionOf(PlayerSlotViewModel? slot)
+  {
+    try
+    {
+      var f = slot?.AssignedSetupSlot?.BattleSetup?.ChosenFaction;
+      return f is { } x && x > Faction.Neutral ? x : null;
+    }
+    catch (Exception)
+    {
+      return null;
+    }
+  }
+
+  static bool Multiplayer(PlayerSlotViewModel? slot)
+  {
+    try
+    {
+      return slot?.AssignedSetupSlot is { } s && s.SetupType != Assets.Code.GameSetupType.Skirmish;
+    }
+    catch (Exception)
+    {
+      return false;
+    }
+  }
+
+  static bool IsLocal(PlayerSlotViewModel? slot)
+  {
+    try
+    {
+      // The host's AI rows count as local slots too: the row the player sits in.
+      return slot?.AssignedSetupSlot is { } s && s.IsOccupiedByLocalPlayer;
+    }
+    catch (Exception)
+    {
+      return false;
+    }
+  }
+
+  static void Fill(Transform cell, PlayerSlotViewModel? slot)
+  {
+    var label = cell.GetComponentsInChildren<TextMeshProUGUI>(true).FirstOrDefault(t => t.transform.parent?.name == "Button" || t.name == "Label");
+    var button = cell.Find("Button")?.GetComponent<Button>();
+    var ai = AiSlot(slot);
+    var local = ai == null && IsLocal(slot);
+    var faction = FactionOf(slot);
+    if (button != null)
+    {
+      button.interactable = (local || ai != null) && faction != null;
+    }
+    if (label == null)
+    {
+      return;
+    }
+    var text = ai != null ? (faction is { } af ? AiTitle(ai, af) : "-") : !local ? "-" : faction is not { } f ? "Pick an army" : ActiveTitle(f);
+    if (label.text != text)
+    {
+      label.text = text;
+    }
+  }
+
+  /// <summary>The setup slot of a skirmish AI army in a single-player skirmish (null for every other row).</summary>
+  static BattleSetup.Slot? AiSlot(PlayerSlotViewModel? slot)
+  {
+    try
+    {
+      var s = slot?.AssignedSetupSlot;
+      if (!Plugin.Cfg.AiArmies.Value || s == null || !s.IsOccupiedByAI || s.SetupType != Assets.Code.GameSetupType.Skirmish)
+      {
+        return null;
+      }
+      var b = s.BattleSetup;
+      return b != null && b.AIType == AIType.Skirmish ? b : null;
+    }
+    catch (Exception)
+    {
+      return null;
+    }
+  }
+
+  /// <summary>The scheme picked for an AI army; a pick of another faction is dropped (the AI changed its army).</summary>
+  static string AiTitle(BattleSetup.Slot slot, Faction faction)
+  {
+    var key = slot.BattleSlotId.ToString();
+    if (!AiChosen.TryGetValue(key, out var c))
+    {
+      return GameColours;
+    }
+    if (c.Faction != faction)
+    {
+      AiChosen.Remove(key);
+      if (slot.SetSchemeIdentifier == c.Id)
+      {
+        slot.SetSchemeIdentifier = null;
+      }
+      Plugin.Logger.LogInfo($"Scheme Picker: AI army in slot {key} is {faction} now; its {c.Faction} scheme is dropped");
+      return GameColours;
+    }
+    if (slot.SetSchemeIdentifier != c.Id)
+    {
+      slot.SetSchemeIdentifier = c.Id;
+    }
+    return Schemes(faction, false).FirstOrDefault(s => s.Id == c.Id).Title ?? c.Id;
+  }
+
+  internal static string PickAi(BattleSetup.Slot slot, Faction faction, string id)
+  {
+    var key = slot.BattleSlotId.ToString();
+    _next = 0;
+    if (id == "")
+    {
+      if (AiChosen.Remove(key, out var was) && slot.SetSchemeIdentifier == was.Id)
+      {
+        slot.SetSchemeIdentifier = null;
+      }
+      Plugin.Logger.LogInfo($"Scheme Picker: AI army in slot {key} ({faction}) back to the game's colours");
+      return Status = $"AI {key}: {GameColours}";
+    }
+    AiChosen[key] = (faction, id);
+    slot.SetSchemeIdentifier = id;
+    var title = Schemes(faction, false).FirstOrDefault(s => s.Id == id).Title ?? id;
+    Plugin.Logger.LogInfo($"Scheme Picker: AI army in slot {key} ({faction}) wears '{title}' ({id})");
+    return Status = $"AI {key} {faction}: {title}";
+  }
+
+  /// <summary>An entry of the open list picked (the bridge's "pick N" too).</summary>
+  internal static string PickShown(int i)
+  {
+    if (i < 0 || i >= Shown.Count)
+    {
+      return "no entry " + i;
+    }
+    var id = Shown[i].Id;
+    var result = _listAi != null ? PickAi(_listAi, ListFaction, id) : Pick(ListFaction, id);
+    CloseList();
+    return result;
+  }
+
+  // ---- Schemes ----
+
+  static Il2CppSystem.Collections.Generic.Dictionary<string, KingArt.Localization.Internal.Text.LocalizedTextData>? _texts;
+
+  /// <summary>A scheme's name: the game's own schemes by their text (subfaction_bloodravens: "Blood Ravens").</summary>
+  static string TitleOf(ArmyPainterSchemeData d)
+  {
+    var title = string.IsNullOrWhiteSpace(d.Title) ? d.Identifier : d.Title;
+    try
+    {
+      _texts ??= KingArt.GameCore.ServiceLocator.GetService<KingArt.Localization.Public.ILocalizationService>()
+        ?.TryCast<KingArt.Localization.Internal.LocalizationService>()?._textManager?._baseTable;
+      if (_texts != null && _texts.TryGetValue("subfaction_" + title.ToLowerInvariant(), out var t) && !string.IsNullOrEmpty(t?.LocalizedText))
+      {
+        return t.LocalizedText;
+      }
+    }
+    catch (Exception)
+    {
+    }
+    return title;
+  }
+
+  static bool HasFreehand(string id)
+  {
+    try
+    {
+      var dir = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4Painter.Freehand", "paint", id);
+      return Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Any();
+    }
+    catch (Exception)
+    {
+      return false;
+    }
+  }
+
+  internal static List<(string Id, string Title, bool Yours, bool Freehand, bool Active)> Schemes(Faction faction, bool multiplayer)
+  {
+    var list = new List<(string, string, bool, bool, bool)>();
+    var svc = Service;
+    if (svc == null)
+    {
+      return list;
+    }
+    void From(Il2CppSystem.Collections.Generic.List<ArmyPainterSchemeData>? source, bool yours)
+    {
+      for (var i = 0; source != null && i < source.Count; i++)
+      {
+        var d = source[i];
+        if (d == null || d.Faction != faction || string.IsNullOrEmpty(d.Identifier))
+        {
+          continue;
+        }
+        var freehand = yours && HasFreehand(d.Identifier);
+        if (freehand && multiplayer && Plugin.Cfg.HideFreehandInMultiplayer.Value)
+        {
+          continue;
+        }
+        bool active;
+        try
+        {
+          active = svc.IsActiveScheme(faction, d.Identifier);
+        }
+        catch (Exception)
+        {
+          active = false;
+        }
+        list.Add((d.Identifier, TitleOf(d), yours, freehand, active));
+      }
+    }
+    if (Plugin.Cfg.CustomFirst.Value)
+    {
+      From(svc._customSchemes, true);
+      From(svc._builtInSchemes, false);
+    }
+    else
+    {
+      From(svc._builtInSchemes, false);
+      From(svc._customSchemes, true);
+    }
+    return list.GroupBy(x => x.Item1).Select(g => g.First()).ToList();
+  }
+
+  static string ActiveTitle(Faction faction)
+  {
+    foreach (var s in Schemes(faction, false))
+    {
+      if (s.Active)
+      {
+        return s.Title;
+      }
+    }
+    return "The game's";
+  }
+
+  internal static string Pick(Faction faction, string id)
+  {
+    var svc = Service;
+    if (svc == null)
+    {
+      return "no scheme service";
+    }
+    svc.SetActiveScheme(faction, id);
+    var title = Schemes(faction, false).FirstOrDefault(s => s.Id == id).Title ?? id;
+    Plugin.Logger.LogInfo($"Scheme Picker: {faction} wears '{title}' ({id})");
+    _next = 0;
+    return Status = $"{faction}: {title}";
+  }
+
+  // ---- The list ----
+
+  static void Clicked(Transform row)
+  {
+    if (_list != null && _list.activeSelf)
+    {
+      CloseList();
+      return;
+    }
+    var slot = SlotOf(row);
+    var ai = AiSlot(slot);
+    if ((ai == null && !IsLocal(slot)) || FactionOf(slot) is not { } faction)
+    {
+      return;
+    }
+    OpenList((row.Find(CellName) ?? row).GetComponent<RectTransform>(), faction, Multiplayer(slot), ai);
+  }
+
+  /// <summary>Bridge: the list of the nth AI row (0 = the first AI army).</summary>
+  internal static string OpenAi(int n)
+  {
+    var container = FindLobby()?.Find("ScrollContainer/ScrollContentContainer/BattleSlotsContainer");
+    for (var i = 0; container != null && i < container.childCount; i++)
+    {
+      var row = container.GetChild(i);
+      var slot = row.gameObject.activeSelf ? SlotOf(row) : null;
+      if (AiSlot(slot) is { } ai && FactionOf(slot) is { } f && n-- == 0)
+      {
+        OpenList((row.Find(CellName) ?? row).GetComponent<RectTransform>(), f, false, ai);
+        return $"list open: {Shown.Count} entries for the AI army in slot {ai.BattleSlotId} ({f})";
+      }
+    }
+    return "no such AI row";
+  }
+
+  internal static string OpenLocal()
+  {
+    var lobby = FindLobby();
+    var container = lobby?.Find("ScrollContainer/ScrollContentContainer/BattleSlotsContainer");
+    for (var i = 0; container != null && i < container.childCount; i++)
+    {
+      var row = container.GetChild(i);
+      if (row.gameObject.activeSelf && IsLocal(SlotOf(row)) && FactionOf(SlotOf(row)) is { } f)
+      {
+        OpenList((row.Find(CellName) ?? row).GetComponent<RectTransform>(), f, Multiplayer(SlotOf(row)));
+        return $"list open: {Shown.Count} schemes of {f}";
+      }
+    }
+    return "no local row with an army";
+  }
+
+  static void OpenList(RectTransform anchor, Faction faction, bool multiplayer, BattleSetup.Slot? ai = null)
+  {
+    CloseList();
+    _canvas = anchor.GetComponentInParent<Canvas>()?.rootCanvas;
+    if (_canvas == null)
+    {
+      return;
+    }
+    ListFaction = faction;
+    _listAi = ai;
+    Shown.Clear();
+    if (ai != null)
+    {
+      // An AI army: its own pick is marked, not your active scheme; the first entry goes back to the game's colours.
+      var chosen = AiChosen.TryGetValue(ai.BattleSlotId.ToString(), out var c) && c.Faction == faction ? c.Id : "";
+      Shown.Add(("", GameColours, false, false, chosen == ""));
+      Shown.AddRange(Schemes(faction, multiplayer).Select(s => (s.Id, s.Title, s.Yours, s.Freehand, s.Id == chosen)));
+    }
+    else
+    {
+      Shown.AddRange(Schemes(faction, multiplayer));
+    }
+    var like = anchor.GetComponentInChildren<TextMeshProUGUI>(true);
+    var panel = Node("SchemePickerList", _canvas.transform);
+    _list = panel.gameObject;
+    _listRect = panel;
+    panel.SetAsLastSibling();
+    var rows = Math.Min(Shown.Count, 12);
+    const float rowHeight = 56f;
+    panel.pivot = new Vector2(0, 1);
+    panel.anchorMin = panel.anchorMax = new Vector2(0.5f, 0.5f);
+    panel.sizeDelta = new Vector2(560, rows * rowHeight + 16 + (Shown.Count > rows ? 0 : 0));
+    // Under the cell, in the canvas's space.
+    var corners = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Vector3>(4);
+    anchor.GetWorldCorners(corners);
+    panel.position = corners[0];
+    Add<Image>(panel.gameObject).color = new Color(0.04f, 0.045f, 0.05f, 0.97f);
+    var outline = Add<Outline>(panel.gameObject);
+    outline.effectColor = new Color(0.55f, 0.45f, 0.25f, 0.8f);
+    var viewport = Node("Viewport", panel);
+    viewport.anchorMin = Vector2.zero;
+    viewport.anchorMax = Vector2.one;
+    viewport.offsetMin = new Vector2(8, 8);
+    viewport.offsetMax = new Vector2(-8, -8);
+    Add<RectMask2D>(viewport.gameObject);
+    Add<Image>(viewport.gameObject).color = new Color(0, 0, 0, 0.01f);
+    var content = Node("Content", viewport);
+    content.anchorMin = new Vector2(0, 1);
+    content.anchorMax = new Vector2(1, 1);
+    content.pivot = new Vector2(0.5f, 1);
+    content.sizeDelta = new Vector2(0, Shown.Count * rowHeight);
+    var v = Add<VerticalLayoutGroup>(content.gameObject);
+    v.childControlHeight = true;
+    v.childControlWidth = true;
+    v.childForceExpandHeight = false;
+    v.spacing = 0;
+    var scroll = Add<ScrollRect>(panel.gameObject);
+    scroll.viewport = viewport;
+    scroll.content = content;
+    scroll.horizontal = false;
+    scroll.scrollSensitivity = 40;
+    scroll.movementType = ScrollRect.MovementType.Clamped;
+    if (Shown.Count == 0)
+    {
+      Text(Node("Empty", content), "No saved schemes for this army", like, 22f);
+    }
+    for (var i = 0; i < Shown.Count; i++)
+    {
+      var s = Shown[i];
+      var entry = Node("Entry", content);
+      var le = LayoutOf(entry.gameObject);
+      le.preferredHeight = le.minHeight = rowHeight;
+      var img = Add<Image>(entry.gameObject);
+      img.color = s.Active ? new Color(0.55f, 0.45f, 0.25f, 0.35f) : new Color(1, 1, 1, 0.03f);
+      var b = Add<Button>(entry.gameObject);
+      b.targetGraphic = img;
+      var colors = b.colors;
+      colors.highlightedColor = new Color(1.6f, 1.4f, 1f, 1f);
+      b.colors = colors;
+      var index = i;
+      b.onClick.AddListener((UnityEngine.Events.UnityAction)(() => PickShown(index)));
+      var t = Text(entry, (s.Active ? "> " : "") + s.Title + (s.Yours || s.Id == "" ? "" : "  (game)") + (s.Freehand ? " - freehand paint" : ""), like, 24f);
+      t.alignment = TextAlignmentOptions.MidlineLeft;
+    }
+  }
+
+  internal static void CloseList()
+  {
+    if (_list != null && !_list.WasCollected)
+    {
+      Object.Destroy(_list);
+    }
+    _list = null;
+    _listRect = null;
+    _listAi = null;
+  }
+
+  internal static string Describe()
+  {
+    var lobby = FindLobby();
+    if (lobby == null)
+    {
+      return "no lobby on screen";
+    }
+    var lines = new List<string> { $"lobby view model {(LobbyHook.Lobby != null ? "captured" : "missing")}, slots {LobbyHook.Lobby?.PlayerSlots?.Count}" };
+    var container = lobby.Find("ScrollContainer/ScrollContentContainer/BattleSlotsContainer");
+    for (var i = 0; container != null && i < container.childCount; i++)
+    {
+      var row = container.GetChild(i);
+      if (!row.gameObject.activeSelf)
+      {
+        continue;
+      }
+      var slot = SlotOf(row);
+      var label = row.Find(CellName)?.GetComponentInChildren<TextMeshProUGUI>(true)?.text;
+      lines.Add($"row {i}: local {IsLocal(slot)} ai {(AiSlot(slot) is { } a ? a.BattleSlotId + " scheme " + (a.SetSchemeIdentifier ?? "-") : "no")} faction {FactionOf(slot)} multiplayer {Multiplayer(slot)} cell '{label}'");
+    }
+    var slots = LobbyHook.Lobby?.PlayerSlots;
+    for (var i = 0; slots != null && i < slots.Count; i++)
+    {
+      var sl = slots[i];
+      string info;
+      try
+      {
+        var setup = sl?.AssignedSetupSlot;
+        info = $"slot {i}: local {sl?.IsLocalPlayerSlot} state {sl?.SlotState} setup {(setup != null)} localOcc {setup?.IsOccupiedByLocalPlayer} ai {setup?.IsOccupiedByAI} faction {setup?.BattleSetup?.ChosenFaction} type {setup?.SetupType} id {sl?.AssignedBattleSlotId}";
+      }
+      catch (Exception e)
+      {
+        info = $"slot {i}: {e.Message}";
+      }
+      lines.Add(info);
+    }
+    lines.Add("header cell " + (lobby.Find("ColumnLabelContainer/" + HeaderName) != null));
+    lines.Add("status " + Status);
+    return string.Join("\n", lines);
+  }
+}
+
+/// <summary>Dev bridge (Dev.Bridge = true): commands from BepInEx/config/SchemePicker/dev-cmd.txt, results to dev-out.txt.</summary>
+internal static class Bridge
+{
+  static float _next;
+  static string Dir => Path.Combine(BepInEx.Paths.ConfigPath, "SchemePicker");
+
+  internal static void Tick()
+  {
+    if (!Plugin.Cfg.Bridge.Value || Time.unscaledTime < _next)
+    {
+      return;
+    }
+    _next = Time.unscaledTime + 0.5f;
+    var cmd = Path.Combine(Dir, "dev-cmd.txt");
+    if (!File.Exists(cmd))
+    {
+      return;
+    }
+    var lines = File.ReadAllLines(cmd);
+    File.Delete(cmd);
+    var output = new List<string>();
+    foreach (var line in lines.Where(l => l.Trim() != ""))
+    {
+      string result;
+      try
+      {
+        var parts = line.Trim().Split(' ', 2);
+        result = parts[0] switch
+        {
+          "state" => Picker.Describe(),
+          "open" => Picker.OpenLocal(),
+          "openai" => Picker.OpenAi(parts.Length > 1 ? int.Parse(parts[1]) : 0),
+          "close" => Close(),
+          "list" => string.Join("\n", Picker.Shown.Select((s, i) => $"{i}: {s.Title} ({s.Id}) yours {s.Yours} freehand {s.Freehand} active {s.Active}")),
+          "pick" => Picker.PickShown(int.Parse(parts[1])),
+          _ => "unknown command",
+        };
+      }
+      catch (Exception e)
+      {
+        result = "error: " + e.Message;
+      }
+      output.Add($"[{DateTime.Now:HH:mm:ss}] {line.Trim()}");
+      output.Add(result);
+    }
+    Directory.CreateDirectory(Dir);
+    File.WriteAllLines(Path.Combine(Dir, "dev-out.txt"), output);
+  }
+
+  static string Close()
+  {
+    Picker.CloseList();
+    return "closed";
+  }
+
+}
