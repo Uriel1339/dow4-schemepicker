@@ -332,6 +332,7 @@ internal static class Picker
       {
         continue;
       }
+      KeepPlayerWidth(row);
       Fill(cell, slot);
     }
   }
@@ -383,8 +384,53 @@ internal static class Picker
     b.onClick.AddListener((UnityEngine.Events.UnityAction)(() => Clicked(rowRef)));
     var like = row.Find("TeamDropdownItem")?.GetComponentsInChildren<TextMeshProUGUI>(true).FirstOrDefault();
     Text(button, "", like, 24f).name = "Label";
-    Shrink(row.Find("BasePlayerInformation"));
+    KeepPlayerWidth(row);
     return cell;
+  }
+
+  // The player column's width per row (by the column's object), once it has given up the Scheme cell's width.
+  static readonly Dictionary<IntPtr, float> PlayerWidth = new();
+
+  /// <summary>
+  /// The player column of a row with a Scheme cell stays narrowed by the cell's width (Andreas, Dec 16: "When you remove
+  /// an AI player from the lobby, all Player selection UI moves one spot to the right ... AI selection and Player name
+  /// ... partially out of bounds ... Adding all AI back fixes the issue"). The lobby lays its rows out again when a
+  /// slot changes and gives the player column its full width back, while the Scheme cell stays: so the width is put
+  /// back on every check (4 times a second), and a column the lobby made anew is narrowed once, not twice.
+  /// </summary>
+  static void KeepPlayerWidth(Transform row)
+  {
+    // An empty slot shows EmptyPlayerInformation (the "Add AI" button) in place of BasePlayerInformation. The rows are
+    // right-aligned in a list as wide as the widest row: one empty slot at full width pushed every other row one cell
+    // to the right and out of the panel. Both columns give up the cell's width.
+    KeepWidth(row.Find("BasePlayerInformation"));
+    KeepWidth(row.Find("EmptyPlayerInformation"));
+  }
+
+  static void KeepWidth(Transform? player)
+  {
+    if (player == null)
+    {
+      return;
+    }
+    var l = LayoutOf(player.gameObject);
+    var r = player.GetComponent<RectTransform>();
+    if (!PlayerWidth.TryGetValue(player.Pointer, out var to))
+    {
+      Shrink(player);
+      PlayerWidth[player.Pointer] = l.preferredWidth;
+      return;
+    }
+    if (Mathf.Abs(l.preferredWidth - to) > 0.5f || Mathf.Abs(r.sizeDelta.x - to) > 0.5f || l.flexibleWidth > 0)
+    {
+      l.preferredWidth = to;
+      l.flexibleWidth = 0;
+      if (l.minWidth > to)
+      {
+        l.minWidth = to;
+      }
+      r.sizeDelta = new Vector2(to, r.sizeDelta.y);
+    }
   }
 
   static PlayerSlotViewModel? SlotOf(Transform row)
@@ -806,6 +852,45 @@ internal static class Picker
     _listAi = null;
   }
 
+  /// <summary>Bridge: each row's rect and its children's rects and layout sizes.</summary>
+  internal static string Layout()
+  {
+    var lobby = FindLobby();
+    var container = lobby?.Find("ScrollContainer/ScrollContentContainer/BattleSlotsContainer");
+    if (container == null)
+    {
+      return "no lobby on screen";
+    }
+    static string Rect(Transform t)
+    {
+      var r = t.GetComponent<RectTransform>();
+      var l = t.GetComponent<LayoutElement>();
+      var g = t.GetComponent<HorizontalOrVerticalLayoutGroup>();
+      var f = t.GetComponent<ContentSizeFitter>();
+      return $"{t.name} on {t.gameObject.activeSelf} pos {r.anchoredPosition.x:0},{r.anchoredPosition.y:0} size {r.sizeDelta.x:0} rect {r.rect.width:0} anchors {r.anchorMin.x:0.##}-{r.anchorMax.x:0.##} pivot {r.pivot.x:0.##}"
+        + (l != null ? $" le pref {l.preferredWidth:0} min {l.minWidth:0} flex {l.flexibleWidth:0} ignore {l.ignoreLayout}" : "")
+        + (g != null ? $" group align {g.childAlignment} ctrlW {g.childControlWidth} expW {g.childForceExpandWidth} pad {g.padding.left},{g.padding.right} spacing {g.spacing:0}" : "")
+        + (f != null ? $" fitter {f.horizontalFit}" : "")
+        + $" lu pref {LayoutUtility.GetPreferredWidth(r):0}";
+    }
+    var lines = new List<string> { "container " + Rect(container) };
+    for (var i = 0; i < container.childCount; i++)
+    {
+      var row = container.GetChild(i);
+      if (!row.gameObject.activeSelf)
+      {
+        continue;
+      }
+      lines.Add($"row {i} " + Rect(row));
+      for (var j = 0; j < row.childCount; j++)
+      {
+        var c = row.GetChild(j);
+        lines.Add("   " + Rect(c));
+      }
+    }
+    return string.Join("\n", lines);
+  }
+
   internal static string Describe()
   {
     var lobby = FindLobby();
@@ -878,6 +963,7 @@ internal static class Bridge
         result = parts[0] switch
         {
           "state" => Picker.Describe(),
+          "rows" => Picker.Layout(),
           "open" => Picker.OpenLocal(),
           "openai" => Picker.OpenAi(parts.Length > 1 ? int.Parse(parts[1]) : 0),
           "close" => Close(),

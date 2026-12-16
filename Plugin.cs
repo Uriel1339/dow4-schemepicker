@@ -17,12 +17,15 @@ namespace DoW4.SchemePicker;
 /// want ppl to have to need the whole painter mod". Schemes with freehand paint (DoW4 Painter) are left out of the list
 /// in multiplayer by default: other players don't see the paint. 0.2.0: AI armies in a single-player skirmish get a
 /// scheme of their own the same way. 0.2.1: auto-update (Updater/, a preloader patcher; a copy of DoW4 Painter's).
+/// 0.2.2 (Dec 16): an empty slot's "Add AI" column gives up the Scheme cell's width too. At full width it made the
+/// right-aligned rows one cell wider than the panel, so removing an AI pushed every other row's AI choice and player
+/// name out of bounds. The player columns keep their width when the lobby lays the rows out again.
 /// </summary>
 [BepInPlugin(Guid, "DoW4 Scheme Picker", Version)]
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.schemepicker";
-  public const string Version = "0.2.1";
+  public const string Version = "0.2.2";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;

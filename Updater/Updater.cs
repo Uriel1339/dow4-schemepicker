@@ -11,7 +11,7 @@ namespace DoW4.SchemePicker.Updater;
 /// DoW4 Painter (0.9.3 and later) is updated by the Painter's updater.
 /// Settings: BepInEx/config/com.dow4painter.schemepicker.updater.cfg.
 /// </summary>
-[PatcherPluginInfo("com.dow4painter.schemepicker.updater", "DoW4 Scheme Picker Updater", "0.2.1")]
+[PatcherPluginInfo("com.dow4painter.schemepicker.updater", "DoW4 Scheme Picker Updater", "0.2.2")]
 public class Updater : BasePatcher
 {
   public override void Initialize()
