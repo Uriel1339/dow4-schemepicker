@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>DoW4.SchemePicker</AssemblyName>
     <RootNamespace>DoW4.SchemePicker</RootNamespace>
-    <Version>0.2.2</Version>
+    <Version>0.3.0</Version>
     <Product>DoW4 Scheme Picker</Product>
   </PropertyGroup>
 

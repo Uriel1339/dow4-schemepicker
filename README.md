@@ -44,6 +44,7 @@ by the Painter's updater. Off with `AutoUpdate = false` in `BepInEx\config\com.d
 | General.AiArmies | true | Scheme cells on AI rows (single-player skirmish) |
 | General.HideFreehandInMultiplayer | true | Leave freehand-painted schemes out of the list in multiplayer |
 | General.YourSchemesFirst | true | Your schemes before the game's |
+| General.RandomArmies | (empty) | Your armies on Random (set from the list's "Random: one of your schemes" entry) |
 | Dev.Bridge | false | Test commands from `BepInEx\config\SchemePicker\dev-cmd.txt` (state, open, openai [n], list, pick N, close) |
 
 ## How it works
@@ -56,8 +57,11 @@ by the Painter's updater. Off with `AutoUpdate = false` in `BepInEx\config\com.d
   (AssignedSetupSlot.BattleSetup.ChosenFaction). The game's schemes are named by their texts (subfaction_<id>). A pick
   calls ArmyPainterSchemeService.SetActiveScheme(faction, id).
 - AI rows (setup slot IsOccupiedByAI, SetupType Skirmish, BattleSetup.AIType Skirmish): a pick sets the slot's
-  SetSchemeIdentifier and is kept per BattleSlotId with its faction; a LoadingManager.SetupBattleSlots prefix sets it
-  again for the battle (the same way DoW4 Painter's AI schemes did until 0.9.2).
+  SetSchemeIdentifier and is kept per BattleSlotId with its faction; every lobby refresh sets it again. (Until 0.2.2 a
+  LoadingManager.SetupBattleSlots prefix set it once more; that method only runs for replays, so 0.3.0 dropped it.)
+- Random (0.3.0): your row and AI rows in random mode roll one of your saved schemes when the lobby is first shown
+  after the game starts or after a battle (the menu is unloaded during a battle); your row's roll is a SetActiveScheme
+  pick, an AI row's roll its SetSchemeIdentifier.
 
 ## Not done yet
 - Multiplayer: whether a pick after joining reaches the other players' screens needs a test with two accounts (the

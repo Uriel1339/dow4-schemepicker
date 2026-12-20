@@ -20,12 +20,14 @@ namespace DoW4.SchemePicker;
 /// 0.2.2 (Dec 16): an empty slot's "Add AI" column gives up the Scheme cell's width too. At full width it made the
 /// right-aligned rows one cell wider than the panel, so removing an AI pushed every other row's AI choice and player
 /// name out of bounds. The player columns keep their width when the lobby lays the rows out again.
+/// 0.3.0 (Dec 20): Random, a Nexus request ("randomly picks from your list of schemes"): your row wears one of your saved
+/// schemes at random, rolled each time the lobby opens; an AI army on Random rolls at every battle start.
 /// </summary>
 [BepInPlugin(Guid, "DoW4 Scheme Picker", Version)]
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.schemepicker";
-  public const string Version = "0.2.2";
+  public const string Version = "0.3.0";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -37,7 +39,6 @@ public class Plugin : BasePlugin
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
     var harmony = new Harmony(Guid);
     harmony.PatchAll(typeof(LobbyHook));
-    harmony.PatchAll(typeof(AiSetup));
     AddComponent<Driver>();
     Logger.LogInfo($"DoW4 Scheme Picker {Version} loaded ({(Cfg.Enabled.Value ? "on" : "off")})");
   }
@@ -50,6 +51,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> HideFreehandInMultiplayer;
   internal readonly ConfigEntry<bool> CustomFirst;
   internal readonly ConfigEntry<bool> AiArmies;
+  internal readonly ConfigEntry<string> RandomArmies;
   internal readonly ConfigEntry<bool> Bridge;
 
   internal Settings(ConfigFile c)
@@ -59,6 +61,8 @@ internal sealed class Settings
       "In a multiplayer lobby, leave out schemes with freehand paint (DoW4 Painter): other players see them without the paint.");
     CustomFirst = c.Bind("General", "YourSchemesFirst", true, "List your own schemes before the game's.");
     AiArmies = c.Bind("General", "AiArmies", true, "Single-player skirmish: the Scheme cells of AI armies pick a scheme for each AI army.");
+    RandomArmies = c.Bind("General", "RandomArmies", "",
+      "Armies that wear one of your saved schemes at random, a new one each time the lobby opens (comma list, set by the list's Random entry).");
     Bridge = c.Bind("Dev", "Bridge", false, new ConfigDescription("For testing: run commands from BepInEx/config/SchemePicker/dev-cmd.txt.", null, "Advanced"));
   }
 }

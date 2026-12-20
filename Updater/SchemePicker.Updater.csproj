@@ -4,7 +4,7 @@
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <AssemblyName>DoW4.SchemePicker.Updater</AssemblyName>
-    <Version>0.2.2</Version>
+    <Version>0.3.0</Version>
     <Product>DoW4 Scheme Picker Updater</Product>
     <Company>Uriel1339</Company>
     <RootNamespace>DoW4.SchemePicker.Updater</RootNamespace>

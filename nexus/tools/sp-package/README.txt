@@ -10,9 +10,12 @@ scheme of your army's faction (your own first, then the game's) and click one to
 - The cell says "Pick an army" until your row has a faction.
 - In the list, the active scheme starts with ">" and the game's own schemes end with "(game)".
 - A click outside the list closes it.
+- Random (0.3.0): the list's first entry, "Random: one of your schemes", makes your army wear one
+  of your saved schemes at random, a new one for every battle. Any other pick turns it off.
 - AI armies (single-player skirmish): click an AI row's cell for that AI's faction. "The game's
-  colours" leaves the AI as the game paints it. The AI wears the picked scheme in the battle. The
-  pick stays for the game session (same slot, same faction); a new faction for the AI drops it.
+  colours" leaves the AI as the game paints it; "Random" rolls one of your schemes for every
+  battle. The AI wears the picked scheme in the battle. The pick stays for the game
+  session (same slot, same faction); a new faction for the AI drops it.
 - Other players' rows show "-". In multiplayer lobbies AI rows show "-" too.
 
 
@@ -49,13 +52,14 @@ To turn it off, set AutoUpdate = false in BepInEx\config\com.dow4painter.schemep
 SETTINGS
 
 BepInEx\config\com.dow4painter.schemepicker.cfg (created on first start; edit it with the game
-closed). DoW4 MCM lists BepInEx settings under Mods; not checked yet with this mod.
+closed). DoW4 MCM 0.9.0 lists them under Mods.
 
 [General] Enabled                    The Scheme column. Default true.
 [General] AiArmies                   Scheme cells on AI rows (single-player skirmish). Default true.
 [General] HideFreehandInMultiplayer  Leave schemes with DoW4 Painter freehand paint out of the list
                                      in multiplayer lobbies. Default true.
 [General] YourSchemesFirst           Your schemes before the game's. Default true.
+[General] RandomArmies               Your armies on Random, set from the list. Default empty.
 [Dev] Bridge                         For testing the mod only. Default false.
 
 BepInEx\config\com.dow4painter.schemepicker.updater.cfg:

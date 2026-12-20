@@ -72,33 +72,6 @@ internal static class LobbyHook
   static void Ordered(PartyLobbyViewModel __instance) => See(__instance);
 }
 
-/// <summary>The battle is set up: every AI army with a picked scheme gets it again, whatever the setup did in between.</summary>
-[HarmonyPatch]
-internal static class AiSetup
-{
-  [HarmonyPrefix, HarmonyPatch(typeof(KingArt.Application.LoadingManager), nameof(KingArt.Application.LoadingManager.SetupBattleSlots))]
-  static void Setup(BattleSetup battleSetup)
-  {
-    try
-    {
-      var slots = battleSetup?.Slots;
-      for (var i = 0; slots != null && i < slots.Count; i++)
-      {
-        var s = slots[i];
-        if (s.AIType == AIType.Skirmish && Picker.AiChosen.TryGetValue(s.BattleSlotId.ToString(), out var c) && c.Faction == s.ChosenFaction)
-        {
-          s.SetSchemeIdentifier = c.Id;
-          Plugin.Logger.LogInfo($"Scheme Picker: AI army in slot {s.BattleSlotId} ({s.ChosenFaction}) wears {c.Id}");
-        }
-      }
-    }
-    catch (Exception e)
-    {
-      Plugin.Logger.LogWarning("Scheme Picker: battle setup: " + e.Message);
-    }
-  }
-}
-
 internal sealed class Driver : MonoBehaviour
 {
   public Driver(IntPtr ptr) : base(ptr)
@@ -146,15 +119,28 @@ internal static class Picker
   internal static Faction ListFaction;
   // The AI army whose list is open (null: your own row's list).
   static BattleSetup.Slot? _listAi;
+  static bool _listMultiplayer;
 
   /// <summary>
   /// Schemes picked for AI armies (Kekkle on Nexus, Dec 13: "I can choose my own scheme, but I can't do the same for any
-  /// of the AIs"), by battle slot: the slot's SetSchemeIdentifier carries the scheme into the battle, and AiSetup sets
-  /// it again when the battle is set up. Single-player skirmish only. Kept for the session: the next skirmish's AI in
-  /// the same slot and faction wears it again.
+  /// of the AIs"), by battle slot: the slot's SetSchemeIdentifier carries the scheme into the battle (AiTitle sets it
+  /// again on every lobby refresh). Single-player skirmish only. Kept for the session: the next skirmish's AI in the same
+  /// slot and faction wears it again. (0.2.x also hooked LoadingManager.SetupBattleSlots; that one only runs for
+  /// replays, so it is gone.)
   /// </summary>
   internal static readonly Dictionary<string, (Faction Faction, string Id)> AiChosen = new();
   const string GameColours = "The game's colours";
+
+  // Random (a Nexus request, Dec 20: "a random option? so it randomly picks from your list of schemes"): your row and
+  // every AI army in random mode roll one of your saved schemes each time the lobby opens (and your row when you
+  // switch to an army in random mode).
+  internal const string RandomId = "*random";
+  const string RandomEntry = "Random: one of your schemes";
+  static readonly HashSet<Faction> Rolled = new();
+  // AI armies in random mode: battle slot -> the scheme rolled for this lobby visit (null: no schemes).
+  static readonly Dictionary<string, string?> AiRolled = new();
+  static bool _lobbyOpen;
+  static readonly System.Random Dice = new();
   internal static string Status = "";
   internal static readonly List<(string Id, string Title, bool Yours, bool Freehand, bool Active)> Shown = new();
 
@@ -189,8 +175,15 @@ internal static class Picker
     var lobby = FindLobby();
     if (lobby == null)
     {
+      _lobbyOpen = false;
       CloseList();
       return;
+    }
+    if (!_lobbyOpen)
+    {
+      _lobbyOpen = true;
+      Rolled.Clear();
+      AiRolled.Clear();
     }
     if (!Plugin.Cfg.Enabled.Value)
     {
@@ -511,7 +504,7 @@ internal static class Picker
     {
       return;
     }
-    var text = ai != null ? (faction is { } af ? AiTitle(ai, af) : "-") : !local ? "-" : faction is not { } f ? "Pick an army" : ActiveTitle(f);
+    var text = ai != null ? (faction is { } af ? AiTitle(ai, af) : "-") : !local ? "-" : faction is not { } f ? "Pick an army" : LocalTitle(f, Multiplayer(slot));
     if (label.text != text)
     {
       label.text = text;
@@ -555,6 +548,28 @@ internal static class Picker
       Plugin.Logger.LogInfo($"Scheme Picker: AI army in slot {key} is {faction} now; its {c.Faction} scheme is dropped");
       return GameColours;
     }
+    if (c.Id == RandomId)
+    {
+      // Rolled once per lobby visit, like your own row (the lobby closes during a battle, so each battle rolls anew).
+      if (!AiRolled.TryGetValue(key, out var rolled))
+      {
+        rolled = RandomFor(faction, false, null);
+        AiRolled[key] = rolled;
+        if (rolled != null)
+        {
+          Plugin.Logger.LogInfo($"Scheme Picker: AI army in slot {key} ({faction}) rolled '{Schemes(faction, false).FirstOrDefault(s => s.Id == rolled).Title ?? rolled}' ({rolled})");
+        }
+      }
+      if (rolled == null)
+      {
+        return "Random";
+      }
+      if (slot.SetSchemeIdentifier != rolled)
+      {
+        slot.SetSchemeIdentifier = rolled;
+      }
+      return "Random: " + (Schemes(faction, false).FirstOrDefault(s => s.Id == rolled).Title ?? rolled);
+    }
     if (slot.SetSchemeIdentifier != c.Id)
     {
       slot.SetSchemeIdentifier = c.Id;
@@ -576,6 +591,14 @@ internal static class Picker
       return Status = $"AI {key}: {GameColours}";
     }
     AiChosen[key] = (faction, id);
+    if (id == RandomId)
+    {
+      // Rolled by AiTitle when the row shows next.
+      AiRolled.Remove(key);
+      slot.SetSchemeIdentifier = null;
+      Plugin.Logger.LogInfo($"Scheme Picker: AI army in slot {key} ({faction}) wears a random scheme each battle");
+      return Status = $"AI {key} {faction}: Random";
+    }
     slot.SetSchemeIdentifier = id;
     var title = Schemes(faction, false).FirstOrDefault(s => s.Id == id).Title ?? id;
     Plugin.Logger.LogInfo($"Scheme Picker: AI army in slot {key} ({faction}) wears '{title}' ({id})");
@@ -590,9 +613,75 @@ internal static class Picker
       return "no entry " + i;
     }
     var id = Shown[i].Id;
-    var result = _listAi != null ? PickAi(_listAi, ListFaction, id) : Pick(ListFaction, id);
+    string result;
+    if (_listAi != null)
+    {
+      result = PickAi(_listAi, ListFaction, id);
+    }
+    else if (id == RandomId)
+    {
+      SetRandom(ListFaction, true);
+      Rolled.Add(ListFaction);
+      result = RollLocal(ListFaction, _listMultiplayer);
+    }
+    else
+    {
+      SetRandom(ListFaction, false);
+      result = Pick(ListFaction, id);
+    }
     CloseList();
     return result;
+  }
+
+  // ---- Random ----
+
+  static bool RandomOn(Faction f) => Plugin.Cfg.RandomArmies.Value.Split(',').Any(s => s.Trim() == f.ToString());
+
+  static void SetRandom(Faction f, bool on)
+  {
+    var set = Plugin.Cfg.RandomArmies.Value.Split(',').Select(s => s.Trim()).Where(s => s != "").ToHashSet();
+    if (on ? set.Add(f.ToString()) : set.Remove(f.ToString()))
+    {
+      Plugin.Cfg.RandomArmies.Value = string.Join(",", set);
+    }
+  }
+
+  /// <summary>Your row's text; an army in random mode rolls once per lobby visit.</summary>
+  static string LocalTitle(Faction f, bool multiplayer)
+  {
+    if (!RandomOn(f))
+    {
+      return ActiveTitle(f);
+    }
+    if (Rolled.Add(f))
+    {
+      RollLocal(f, multiplayer);
+    }
+    return "Random: " + ActiveTitle(f);
+  }
+
+  /// <summary>A random scheme id for an army: one of your saved schemes (all schemes if you have none), not the one
+  /// given in avoid when there is a choice; null when the army has no schemes.</summary>
+  internal static string? RandomFor(Faction f, bool multiplayer, string? avoid)
+  {
+    var all = Schemes(f, multiplayer);
+    var pool = all.Where(s => s.Yours).Select(s => s.Id).ToList();
+    if (pool.Count == 0)
+    {
+      pool = all.Select(s => s.Id).ToList();
+    }
+    if (pool.Count > 1 && avoid != null)
+    {
+      pool.Remove(avoid);
+    }
+    return pool.Count == 0 ? null : pool[Dice.Next(pool.Count)];
+  }
+
+  static string RollLocal(Faction f, bool multiplayer)
+  {
+    var active = Schemes(f, multiplayer).FirstOrDefault(s => s.Active).Id;
+    var id = RandomFor(f, multiplayer, active);
+    return id == null ? Status = $"{f}: no schemes to pick from" : Pick(f, id);
   }
 
   // ---- Schemes ----
@@ -765,17 +854,21 @@ internal static class Picker
     }
     ListFaction = faction;
     _listAi = ai;
+    _listMultiplayer = multiplayer;
     Shown.Clear();
     if (ai != null)
     {
       // An AI army: its own pick is marked, not your active scheme; the first entry goes back to the game's colours.
       var chosen = AiChosen.TryGetValue(ai.BattleSlotId.ToString(), out var c) && c.Faction == faction ? c.Id : "";
       Shown.Add(("", GameColours, false, false, chosen == ""));
+      Shown.Add((RandomId, RandomEntry, false, false, chosen == RandomId));
       Shown.AddRange(Schemes(faction, multiplayer).Select(s => (s.Id, s.Title, s.Yours, s.Freehand, s.Id == chosen)));
     }
     else
     {
-      Shown.AddRange(Schemes(faction, multiplayer));
+      var random = RandomOn(faction);
+      Shown.Add((RandomId, RandomEntry, false, false, random));
+      Shown.AddRange(Schemes(faction, multiplayer).Select(s => (s.Id, s.Title, s.Yours, s.Freehand, s.Active && !random)));
     }
     var like = anchor.GetComponentInChildren<TextMeshProUGUI>(true);
     var panel = Node("SchemePickerList", _canvas.transform);
@@ -836,7 +929,7 @@ internal static class Picker
       b.colors = colors;
       var index = i;
       b.onClick.AddListener((UnityEngine.Events.UnityAction)(() => PickShown(index)));
-      var t = Text(entry, (s.Active ? "> " : "") + s.Title + (s.Yours || s.Id == "" ? "" : "  (game)") + (s.Freehand ? " - freehand paint" : ""), like, 24f);
+      var t = Text(entry, (s.Active ? "> " : "") + s.Title + (s.Yours || s.Id == "" || s.Id == RandomId ? "" : "  (game)") + (s.Freehand ? " - freehand paint" : ""), like, 24f);
       t.alignment = TextAlignmentOptions.MidlineLeft;
     }
   }
