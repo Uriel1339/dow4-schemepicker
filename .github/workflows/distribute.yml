@@ -1,5 +1,5 @@
-# Sends a published GitHub release on: the zip goes to Nexus Mods as a new version of the main file. (The players'
-# auto-updaters read the GitHub release itself; they need nothing from this workflow.)
+# Sends a published GitHub release on: the zip goes to Nexus Mods as a new version of the main file. (0.3.1 and later
+# have no auto-updater; installs of 0.2.1 to 0.3.0 read the GitHub release once more and then retire their updater.)
 #
 # Setup (once), in the repo's Settings > Secrets and variables > Actions:
 #   secret   NEXUSMODS_API_KEY  personal API key from https://www.nexusmods.com/settings/api-keys
@@ -62,7 +62,7 @@ jobs:
           # Nexus adds the version to the download name itself.
           display_name: DoW4 Scheme Picker
           version: ${{ env.VERSION }}
-          description: The Scheme column for the skirmish lobby, your army and AI armies, with auto-update. Extract into the folder that contains DawnOfWar4.exe. Requires the BepInEx Pack for Dawn of War IV.
+          description: The Scheme column for the skirmish lobby, your army and AI armies. Extract into the folder that contains DawnOfWar4.exe. Requires the BepInEx Pack for Dawn of War IV.
           category: main
           archive_existing_version: true
           update_mod_version: true

@@ -2,15 +2,9 @@
   <PropertyGroup>
     <AssemblyName>DoW4.SchemePicker</AssemblyName>
     <RootNamespace>DoW4.SchemePicker</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <Product>DoW4 Scheme Picker</Product>
   </PropertyGroup>
-
-  <ItemGroup>
-    <!-- The auto-updater is its own project (a preloader patcher) in Updater/. -->
-    <Compile Remove="Updater/**" />
-    <None Remove="Updater/**" />
-  </ItemGroup>
 
   <ItemGroup>
     <!-- The game's texts: names of its own schemes (subfaction_<id>). -->

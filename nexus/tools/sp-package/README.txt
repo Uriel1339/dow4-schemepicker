@@ -34,19 +34,17 @@ Extract the archive into the folder that contains DawnOfWar4.exe, usually:
   C:\Program Files (x86)\Steam\steamapps\common\DawnOfWar4\DawnOfWar4\
 You should end up with:
   ...\DawnOfWar4\BepInEx\plugins\DoW4.SchemePicker\DoW4.SchemePicker.dll
-  ...\DawnOfWar4\BepInEx\patchers\DoW4.SchemePicker\DoW4.SchemePicker.Updater.dll
-Updating by hand: extract over the old version. Your settings stay.
+Updating: download the new version from Nexus Mods and extract it over the old one. Your settings
+stay.
 
 
-AUTO-UPDATE (0.2.1 and later)
+UPDATES
 
-Before the game starts, the mod checks its GitHub releases at most every 6 hours:
-  https://github.com/Uriel1339/dow4-schemepicker/releases
-A newer release is downloaded, checked against the SHA-256 in its release notes and installed,
-and the game starts on the new version. Only the mod's own folders are touched:
-BepInEx\plugins\DoW4.SchemePicker and BepInEx\patchers\DoW4.SchemePicker. A failed check never
-stops the game; the installed version runs and the reason is written to BepInEx\LogOutput.log.
-To turn it off, set AutoUpdate = false in BepInEx\config\com.dow4painter.schemepicker.updater.cfg.
+The mod doesn't update itself and doesn't connect to the internet. New versions are on Nexus Mods:
+  https://www.nexusmods.com/warhammer40000dawnofwariv/mods/90
+0.2.1 to 0.3.0 had an auto-updater. 0.3.1 switches it off and deletes it at its first start
+(BepInEx\patchers\DoW4.SchemePicker; AutoUpdate = false in
+BepInEx\config\com.dow4painter.schemepicker.updater.cfg).
 
 
 SETTINGS
@@ -62,19 +60,14 @@ closed). DoW4 MCM 0.9.0 lists them under Mods.
 [General] RandomArmies               Your armies on Random, set from the list. Default empty.
 [Dev] Bridge                         For testing the mod only. Default false.
 
-BepInEx\config\com.dow4painter.schemepicker.updater.cfg:
-[Updates] AutoUpdate                 Check GitHub for a newer version before the game starts.
-                                     Default true.
-[Updates] CheckHours                 Hours between checks. Default 6.
-
 
 WITH DOW4 PAINTER
 
 Schemes with DoW4 Painter freehand paint are marked "freehand paint" in the list. DoW4 Painter shows
 freehand paint only in single-player battles, so in multiplayer lobbies these schemes are left out of
 the list (setting HideFreehandInMultiplayer).
-DoW4 Painter 0.9.3 and later include the Scheme Picker, and the Painter's own auto-update keeps that
-copy current; with both installed, BepInEx loads only the newer copy. DoW4 Painter 0.9.2 and older have their own AI schemes (the AI player's colour list):
+DoW4 Painter 0.9.3 and later include the Scheme Picker; with both installed, BepInEx loads only the
+newer copy. DoW4 Painter 0.9.2 and older have their own AI schemes (the AI player's colour list):
 don't give one AI army a scheme both ways.
 https://www.nexusmods.com/warhammer40000dawnofwariv/mods/37
 
@@ -104,9 +97,9 @@ KNOWN ISSUES
 
 UNINSTALL
 
-Delete BepInEx\plugins\DoW4.SchemePicker and BepInEx\patchers\DoW4.SchemePicker. To remove the
-settings, delete BepInEx\config\com.dow4painter.schemepicker.cfg and
-BepInEx\config\com.dow4painter.schemepicker.updater.cfg.
+Delete BepInEx\plugins\DoW4.SchemePicker. To remove the settings, delete
+BepInEx\config\com.dow4painter.schemepicker.cfg (and com.dow4painter.schemepicker.updater.cfg, left
+from 0.2.1 to 0.3.0, if it is there).
 Your faction keeps the scheme you picked last; change it in the Army Painter as usual.
 
 

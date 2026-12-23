@@ -22,12 +22,15 @@ namespace DoW4.SchemePicker;
 /// name out of bounds. The player columns keep their width when the lobby lays the rows out again.
 /// 0.3.0 (Dec 20): Random, a Nexus request ("randomly picks from your list of schemes"): your row wears one of your saved
 /// schemes at random, rolled each time the lobby opens; an AI army on Random rolls at every battle start.
+/// 0.3.1 (Dec 22): no auto-update. Nexus Mods allows no files that connect to the internet unless the mod needs them, and
+/// an auto-updater doesn't count. The mod has no network code now; RetireUpdater switches off and
+/// deletes the old updater of 0.2.1 to 0.3.0 installs.
 /// </summary>
 [BepInPlugin(Guid, "DoW4 Scheme Picker", Version)]
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.schemepicker";
-  public const string Version = "0.3.0";
+  public const string Version = "0.3.1";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -35,6 +38,11 @@ public class Plugin : BasePlugin
   public override void Load()
   {
     Logger = Log;
+    var retired = RetireUpdater.Run(Paths.BepInExRootPath);
+    if (retired.Count > 0)
+    {
+      Logger.LogInfo("Old auto-updater retired (updates come from Nexus Mods now): " + string.Join("; ", retired));
+    }
     Cfg = new Settings(Config);
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
     var harmony = new Harmony(Guid);

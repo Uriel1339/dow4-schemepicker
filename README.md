@@ -14,26 +14,28 @@ lobby they are left out of the list (other players see them without the paint). 
 
 ## Install
 Needs the BepInEx pack for Dawn of War IV. Extract the release zip into the folder with `DawnOfWar4.exe`: it holds
-`BepInEx\plugins\DoW4.SchemePicker\DoW4.SchemePicker.dll` and the auto-updater
-`BepInEx\patchers\DoW4.SchemePicker\DoW4.SchemePicker.Updater.dll`.
+`BepInEx\plugins\DoW4.SchemePicker\DoW4.SchemePicker.dll`. Updating: download the new version from Nexus Mods or
+GitHub and extract it over the old one.
 
-## Auto-update (0.2.1)
-`Updater/` is a BepInEx preloader patcher, a copy of DoW4 Painter's. Before the game loads its plugins it checks this
-repo's latest GitHub release (at most every `CheckHours`, default 6). A newer `DoW4-SchemePicker-<version>.zip` is
-downloaded, checked against the SHA-256 in the release notes (or GitHub's digest of the asset), and its files under
-`BepInEx/plugins/DoW4.SchemePicker/` and `BepInEx/patchers/DoW4.SchemePicker/` replace the installed ones; nothing else
-in the zip is written. A loaded file is renamed to `.old` and removed on the next start. Any failure is logged and the
-installed version runs. It only acts on the standalone install: the copy inside DoW4 Painter (0.9.3 and later) is updated
-by the Painter's updater. Off with `AutoUpdate = false` in `BepInEx\config\com.dow4painter.schemepicker.updater.cfg`.
+## No auto-update (0.3.1)
+0.2.1 to 0.3.0 came with an auto-updater (a preloader patcher in `BepInEx\patchers\DoW4.SchemePicker`). Nexus Mods
+allows no files that connect to the internet unless the mod needs them to work, and an auto-updater doesn't count, so
+0.3.1 has none and the mod has no network code. At its first start 0.3.1 retires the old updater (`RetireUpdater.cs`):
+`AutoUpdate = false` in `BepInEx\config\com.dow4painter.schemepicker.updater.cfg`, the patcher DLL and its folder
+deleted (renamed to `.old` while BepInEx has it loaded, deleted at the next start), its check stamp in `BepInEx\cache`
+and the `.old`/`.new` files of its last update removed. The old updater may fetch 0.3.1 from GitHub one last time;
+after that nothing asks the internet. Don't add an update check or a "new version" notice that goes online.
 
 ## Release
-1. Bump `Version` in `SchemePicker.csproj`, `Plugin.cs`, `Updater/SchemePicker.Updater.csproj` and the
-   `PatcherPluginInfo` in `Updater/Updater.cs`.
-2. `dotnet build -c Release -p:SkipCopyToGame=true` here and in `Updater/` (needs an installed game with BepInEx: the
-   references are the interop assemblies BepInEx generates, which aren't redistributed, so CI can't build it).
-3. `py -3 -I nexus/tools/sp-package/package.py . nexus/tools/sp-package/README.txt nexus changes.md`
-4. `gh release create vX.Y.Z nexus/DoW4-SchemePicker-X.Y.Z.zip --notes-file nexus/release-notes.md`. Players' updaters
-   pick it up; `.github/workflows/distribute.yml` sends it to Nexus Mods once the repo has the `NEXUSMODS_*` settings.
+1. Bump `Version` in `SchemePicker.csproj` and `Plugin.cs`.
+2. `dotnet build -c Release -p:SkipCopyToGame=true -p:DebugType=none -p:DebugSymbols=false --no-incremental` (needs an
+   installed game with BepInEx: the references are the interop assemblies BepInEx generates, which aren't
+   redistributed, so CI can't build it). No debug info: it would carry this PC's build folder into the public DLL.
+3. `py -3 -I nexus/tools/sp-package/package.py . nexus/tools/sp-package/README.txt nexus changes.md` (stops if the DLL
+   holds a user folder or a GitHub address, or the zip anything outside `BepInEx/plugins/DoW4.SchemePicker/`).
+4. `gh release create vX.Y.Z nexus/DoW4-SchemePicker-X.Y.Z.zip --notes-file nexus/release-notes.md`;
+   `.github/workflows/distribute.yml` sends it to Nexus Mods. Keep the zip's SHA-256 line in the notes: players still on
+   0.2.1 to 0.3.0 install the release through it once.
 
 ## Settings
 `BepInEx\config\com.dow4painter.schemepicker.cfg` (DoW4 MCM shows it under Mods):
