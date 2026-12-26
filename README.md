@@ -68,3 +68,9 @@ after that nothing asks the internet. Don't add an update check or a "new versio
 ## Not done yet
 - Multiplayer: whether a pick after joining reaches the other players' screens needs a test with two accounts (the
   lobby may have sent your scheme already).
+
+## License and credit
+
+Code is [MIT](LICENSE); text and images made for this project are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Use it, change it and ship it in your own mod, and credit **Andreas "Uriel1339" Lopez** (https://dow4painter.com).
+[NOTICE.md](NOTICE.md) has the details and what the license doesn't cover.
