@@ -12,6 +12,9 @@ scheme of your army's faction (your own first, then the game's) and click one to
 - A click outside the list closes it.
 - Random (0.3.0): the list's first entry, "Random: one of your schemes", makes your army wear one
   of your saved schemes at random, a new one for every battle. Any other pick turns it off.
+- Random army (0.4.0, single-player skirmish): "Random army: faction, hero and scheme" picks all
+  three, for your row or an AI row, each time the lobby opens anew. Click it again to roll again;
+  pick anything else, or change the faction or hero yourself, to turn it off.
 - AI armies (single-player skirmish): click an AI row's cell for that AI's faction. "The game's
   colours" leaves the AI as the game paints it; "Random" rolls one of your schemes for every
   battle. The AI wears the picked scheme in the battle. The pick stays for the game
@@ -58,6 +61,7 @@ closed). DoW4 MCM 0.9.0 lists them under Mods.
                                      in multiplayer lobbies. Default true.
 [General] YourSchemesFirst           Your schemes before the game's. Default true.
 [General] RandomArmies               Your armies on Random, set from the list. Default empty.
+[General] RandomArmy                 Your row is on Random army, set from the list. Default false.
 [Dev] Bridge                         For testing the mod only. Default false.
 
 

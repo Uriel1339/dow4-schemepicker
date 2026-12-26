@@ -8,6 +8,13 @@ every scheme of your army's faction (yours first, then the game's), and click on
 the Painter's checkmark: it becomes your faction's active scheme and stays that way. In a single-player skirmish, AI
 rows have the button too (0.2.0): "The game's colours" or any saved scheme of the AI's faction.
 
+Two random entries sit at the top of the list:
+- **Random: one of your schemes** changes the scheme only. Your faction and hero stay.
+- **Random army: faction, hero and scheme** (single-player skirmish only) picks all three, for your row or for an AI row.
+  It picks once each time the lobby opens anew (game start, or back from a battle). To roll again, open the list and
+  click "Random army: roll again". To turn it off, pick anything else in the list, or change the row's faction or hero
+  yourself: your choice stays. The rolled scheme becomes that faction's active scheme, like any other pick.
+
 It doesn't need DoW4 Painter. With DoW4 Painter installed, schemes with freehand paint are marked, and in a multiplayer
 lobby they are left out of the list (other players see them without the paint). Change that with
 `HideFreehandInMultiplayer`.
@@ -47,6 +54,7 @@ after that nothing asks the internet. Don't add an update check or a "new versio
 | General.HideFreehandInMultiplayer | true | Leave freehand-painted schemes out of the list in multiplayer |
 | General.YourSchemesFirst | true | Your schemes before the game's |
 | General.RandomArmies | (empty) | Your armies on Random (set from the list's "Random: one of your schemes" entry) |
+| General.RandomArmy | false | Your row is on Random army (set from the list; AI rows are remembered until you close the game) |
 | Dev.Bridge | false | Test commands from `BepInEx\config\SchemePicker\dev-cmd.txt` (state, open, openai [n], list, pick N, close) |
 
 ## How it works
@@ -64,6 +72,16 @@ after that nothing asks the internet. Don't add an update check or a "new versio
 - Random (0.3.0): your row and AI rows in random mode roll one of your saved schemes when the lobby is first shown
   after the game starts or after a battle (the menu is unloaded during a battle); your row's roll is a SetActiveScheme
   pick, an AI row's roll its SetSchemeIdentifier.
+- Random army (`RandomArmy.cs`): runs from the same check as the column (4 times a second),
+  never from a callback, so the refreshes a pick causes can't start another roll.
+  - It rolls from the row's own faction and commander dropdowns and picks as the dropdown does (SelectedEntry, then
+    OnEntryChanged). Rows the player may not change and locked dropdowns are left alone. If the map locks the faction,
+    only the commander and the scheme are rolled.
+  - The game reads both picks by position. A faction entry must have its faction's icon, and a commander entry must be at
+    its own place in the map's commander list, or it isn't rolled. Entries other mods add get no commander roll: their
+    mod sets it.
+  - A new map (new setup slots) keeps the army if it still fits and rolls again if it doesn't.
+  - Not in multiplayer: a faction change goes through the server there and lands later than the commander pick.
 
 ## Not done yet
 - Multiplayer: whether a pick after joining reaches the other players' screens needs a test with two accounts (the

@@ -172,6 +172,11 @@ internal static class Picker
       return;
     }
     _next = Time.unscaledTime + 0.25f;
+    if (_lobby == null || _lobby.WasCollected)
+    {
+      // The menu is unloaded (a battle) or not there yet: the next lobby is a new visit.
+      RandomArmy.NewVisit();
+    }
     var lobby = FindLobby();
     if (lobby == null)
     {
@@ -190,8 +195,100 @@ internal static class Picker
       CloseList();
       return;
     }
+    if (Compact(out var state))
+    {
+      GiveBack(lobby, state);
+      CloseList();
+      return;
+    }
+    if (_givenBack != false)
+    {
+      Plugin.Logger.LogInfo($"Scheme column shown ({state})");
+      _givenBack = false;
+      if (lobby.Find("ColumnLabelContainer") is { } labels && labels.Find(HeaderName) is { } header)
+      {
+        header.gameObject.SetActive(true);
+        KeepWidth(labels.Find("BattleSlotColumnLabel"));
+      }
+    }
     EnsureHeader(lobby);
     EnsureRows(lobby);
+    // Last, so a fault in it can't take the column down.
+    RandomArmy.Tick();
+  }
+
+  // The Scheme column is taken out now (null: not decided yet this session).
+  static bool? _givenBack;
+
+  /// <summary>
+  /// The main menu's party panel ("No party", Invite friend) is the same object as the game setup's lobby (SgtSlaughter240,
+  /// Dec 21: the Invite friend button cut off to "ITE FRIEND"). It is the small panel when no lobby has a filled setup
+  /// slot, when the lobby is minimised, or when it is in neither a game setup nor a lobby: no Scheme column then.
+  /// </summary>
+  static bool Compact(out string state)
+  {
+    var vm = LobbyHook.Lobby;
+    if (vm == null)
+    {
+      state = "no lobby with filled slots";
+      return true;
+    }
+    bool small = vm.Minimized, setup = vm.InScenarioSetup, inLobby = vm.InLobby;
+    state = $"minimised {small}, game setup {setup}, lobby {inLobby}";
+    return small || (!setup && !inLobby);
+  }
+
+  /// <summary>Header and cells hidden, and every column this mod narrowed back at the width it had, unless the game has
+  /// given it another one since.</summary>
+  static void GiveBack(Transform lobby, string state)
+  {
+    if (_givenBack != true)
+    {
+      Plugin.Logger.LogInfo($"Scheme column hidden, small party panel ({state})");
+      _givenBack = true;
+    }
+    if (lobby.Find("ColumnLabelContainer") is { } labels)
+    {
+      if (labels.Find(HeaderName) is { } header && header.gameObject.activeSelf)
+      {
+        header.gameObject.SetActive(false);
+      }
+      Restore(labels.Find("BattleSlotColumnLabel"));
+    }
+    var rows = lobby.Find("ScrollContainer/ScrollContentContainer/BattleSlotsContainer");
+    for (var i = 0; rows != null && i < rows.childCount; i++)
+    {
+      var row = rows.GetChild(i);
+      if (row.Find(CellName) is { } cell && cell.gameObject.activeSelf)
+      {
+        cell.gameObject.SetActive(false);
+      }
+      Restore(row.Find("BasePlayerInformation"));
+      Restore(row.Find("EmptyPlayerInformation"));
+    }
+  }
+
+  // Each narrowed column's own layout values, from before it was narrowed.
+  static readonly Dictionary<IntPtr, (float Preferred, float Min, float Flexible, Vector2 Size)> Own = new();
+
+  static void Restore(Transform? t)
+  {
+    if (t == null || !Own.TryGetValue(t.Pointer, out var own) || !PlayerWidth.TryGetValue(t.Pointer, out var to))
+    {
+      return;
+    }
+    var l = LayoutOf(t.gameObject);
+    var r = t.GetComponent<RectTransform>();
+    if (Mathf.Abs(l.preferredWidth - to) <= 0.5f)
+    {
+      l.preferredWidth = own.Preferred;
+      l.minWidth = own.Min;
+      l.flexibleWidth = own.Flexible;
+    }
+    if (Mathf.Abs(r.sizeDelta.x - to) <= 0.5f)
+    {
+      r.sizeDelta = new Vector2(own.Size.x, r.sizeDelta.y);
+    }
   }
 
   static Transform? FindLobby()
@@ -271,7 +368,7 @@ internal static class Picker
     cell.SetSiblingIndex(colour.GetSiblingIndex() + 1);
     SetWidth(cell, CellWidth, colour.GetComponent<RectTransform>().rect.height);
     Text(cell, "SCHEME", like, like != null ? like.fontSize : 28f);
-    Shrink(labels.Find("BattleSlotColumnLabel"));
+    KeepWidth(labels.Find("BattleSlotColumnLabel"));
   }
 
   /// <summary>The last column gives up the new cell's width.</summary>
@@ -324,6 +421,10 @@ internal static class Picker
       if (cell == null)
       {
         continue;
+      }
+      if (!cell.gameObject.activeSelf)
+      {
+        cell.gameObject.SetActive(true);
       }
       KeepPlayerWidth(row);
       Fill(cell, slot);
@@ -410,6 +511,7 @@ internal static class Picker
     var r = player.GetComponent<RectTransform>();
     if (!PlayerWidth.TryGetValue(player.Pointer, out var to))
     {
+      Own[player.Pointer] = (l.preferredWidth, l.minWidth, l.flexibleWidth, r.sizeDelta);
       Shrink(player);
       PlayerWidth[player.Pointer] = l.preferredWidth;
       return;
@@ -464,7 +566,7 @@ internal static class Picker
     }
   }
 
-  static bool Multiplayer(PlayerSlotViewModel? slot)
+  internal static bool Multiplayer(PlayerSlotViewModel? slot)
   {
     try
     {
@@ -476,7 +578,7 @@ internal static class Picker
     }
   }
 
-  static bool IsLocal(PlayerSlotViewModel? slot)
+  internal static bool IsLocal(PlayerSlotViewModel? slot)
   {
     try
     {
@@ -512,7 +614,7 @@ internal static class Picker
   }
 
   /// <summary>The setup slot of a skirmish AI army in a single-player skirmish (null for every other row).</summary>
-  static BattleSetup.Slot? AiSlot(PlayerSlotViewModel? slot)
+  internal static BattleSetup.Slot? AiSlot(PlayerSlotViewModel? slot)
   {
     try
     {
@@ -533,6 +635,10 @@ internal static class Picker
   /// <summary>The scheme picked for an AI army; a pick of another faction is dropped (the AI changed its army).</summary>
   static string AiTitle(BattleSetup.Slot slot, Faction faction)
   {
+    if (RandomArmy.On(slot))
+    {
+      return RandomArmy.Title(slot, faction);
+    }
     var key = slot.BattleSlotId.ToString();
     if (!AiChosen.TryGetValue(key, out var c))
     {
@@ -614,6 +720,22 @@ internal static class Picker
     }
     var id = Shown[i].Id;
     string result;
+    if (id == RandomArmy.Id)
+    {
+      if (_listAi != null)
+      {
+        // The scheme picked for this AI army makes way for the rolled one.
+        PickAi(_listAi, ListFaction, "");
+      }
+      result = RandomArmy.Turn(_listAi);
+      _next = 0;
+      CloseList();
+      return result;
+    }
+    if (!_listMultiplayer && RandomArmy.On(_listAi))
+    {
+      RandomArmy.Off(_listAi);
+    }
     if (_listAi != null)
     {
       result = PickAi(_listAi, ListFaction, id);
@@ -649,6 +771,10 @@ internal static class Picker
   /// <summary>Your row's text; an army in random mode rolls once per lobby visit.</summary>
   static string LocalTitle(Faction f, bool multiplayer)
   {
+    if (!multiplayer && RandomArmy.On(null))
+    {
+      return RandomArmy.Title(null, f);
+    }
     if (!RandomOn(f))
     {
       return ActiveTitle(f);
@@ -675,6 +801,13 @@ internal static class Picker
       pool.Remove(avoid);
     }
     return pool.Count == 0 ? null : pool[Dice.Next(pool.Count)];
+  }
+
+  /// <summary>For a random army: your row's scheme, rolled now, so the faction's own Random doesn't roll on top.</summary>
+  internal static void RollLocalOnce(Faction f)
+  {
+    Rolled.Add(f);
+    RollLocal(f, false);
   }
 
   static string RollLocal(Faction f, bool multiplayer)
@@ -767,7 +900,9 @@ internal static class Picker
     return list.GroupBy(x => x.Item1).Select(g => g.First()).ToList();
   }
 
-  static string ActiveTitle(Faction faction)
+  internal static string SchemeTitle(Faction faction, string id) => Schemes(faction, false).FirstOrDefault(s => s.Id == id).Title ?? id;
+
+  internal static string ActiveTitle(Faction faction)
   {
     foreach (var s in Schemes(faction, false))
     {
@@ -856,19 +991,25 @@ internal static class Picker
     _listAi = ai;
     _listMultiplayer = multiplayer;
     Shown.Clear();
+    var army = !multiplayer && RandomArmy.On(ai);
     if (ai != null)
     {
       // An AI army: its own pick is marked, not your active scheme; the first entry goes back to the game's colours.
-      var chosen = AiChosen.TryGetValue(ai.BattleSlotId.ToString(), out var c) && c.Faction == faction ? c.Id : "";
+      var chosen = army ? RandomArmy.Id : AiChosen.TryGetValue(ai.BattleSlotId.ToString(), out var c) && c.Faction == faction ? c.Id : "";
       Shown.Add(("", GameColours, false, false, chosen == ""));
       Shown.Add((RandomId, RandomEntry, false, false, chosen == RandomId));
+      Shown.Add((RandomArmy.Id, RandomArmy.Entry(army), false, false, army));
       Shown.AddRange(Schemes(faction, multiplayer).Select(s => (s.Id, s.Title, s.Yours, s.Freehand, s.Id == chosen)));
     }
     else
     {
       var random = RandomOn(faction);
-      Shown.Add((RandomId, RandomEntry, false, false, random));
-      Shown.AddRange(Schemes(faction, multiplayer).Select(s => (s.Id, s.Title, s.Yours, s.Freehand, s.Active && !random)));
+      Shown.Add((RandomId, RandomEntry, false, false, random && !army));
+      if (!multiplayer)
+      {
+        Shown.Add((RandomArmy.Id, RandomArmy.Entry(army), false, false, army));
+      }
+      Shown.AddRange(Schemes(faction, multiplayer).Select(s => (s.Id, s.Title, s.Yours, s.Freehand, s.Active && !random && !army)));
     }
     var like = anchor.GetComponentInChildren<TextMeshProUGUI>(true);
     var panel = Node("SchemePickerList", _canvas.transform);
@@ -929,7 +1070,7 @@ internal static class Picker
       b.colors = colors;
       var index = i;
       b.onClick.AddListener((UnityEngine.Events.UnityAction)(() => PickShown(index)));
-      var t = Text(entry, (s.Active ? "> " : "") + s.Title + (s.Yours || s.Id == "" || s.Id == RandomId ? "" : "  (game)") + (s.Freehand ? " - freehand paint" : ""), like, 24f);
+      var t = Text(entry, (s.Active ? "> " : "") + s.Title + (s.Yours || s.Id == "" || s.Id == RandomId || s.Id == RandomArmy.Id ? "" : "  (game)") + (s.Freehand ? " - freehand paint" : ""), like, 24f);
       t.alignment = TextAlignmentOptions.MidlineLeft;
     }
   }
@@ -1021,6 +1162,7 @@ internal static class Picker
       lines.Add(info);
     }
     lines.Add("header cell " + (lobby.Find("ColumnLabelContainer/" + HeaderName) != null));
+    lines.Add(RandomArmy.Describe());
     lines.Add("status " + Status);
     return string.Join("\n", lines);
   }

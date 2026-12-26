@@ -25,12 +25,13 @@ namespace DoW4.SchemePicker;
 /// 0.3.1 (Dec 22): no auto-update. Nexus Mods allows no files that connect to the internet unless the mod needs them, and
 /// an auto-updater doesn't count. The mod has no network code now; RetireUpdater switches off and
 /// deletes the old updater of 0.2.1 to 0.3.0 installs.
+/// Next version: Random army (RandomArmy.cs): faction, commander and one of your schemes, single-player skirmish only.
 /// </summary>
 [BepInPlugin(Guid, "DoW4 Scheme Picker", Version)]
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.schemepicker";
-  public const string Version = "0.3.1";
+  public const string Version = "0.4.0";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -60,6 +61,7 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> CustomFirst;
   internal readonly ConfigEntry<bool> AiArmies;
   internal readonly ConfigEntry<string> RandomArmies;
+  internal readonly ConfigEntry<bool> RandomArmy;
   internal readonly ConfigEntry<bool> Bridge;
 
   internal Settings(ConfigFile c)
@@ -71,6 +73,8 @@ internal sealed class Settings
     AiArmies = c.Bind("General", "AiArmies", true, "Single-player skirmish: the Scheme cells of AI armies pick a scheme for each AI army.");
     RandomArmies = c.Bind("General", "RandomArmies", "",
       "Armies that wear one of your saved schemes at random, a new one each time the lobby opens (comma list, set by the list's Random entry).");
+    RandomArmy = c.Bind("General", "RandomArmy", false,
+      "Single-player skirmish: your row gets a random faction, hero and one of your saved schemes, a new army each time the lobby opens (set by the list's Random army entry; off when you pick a scheme, faction or hero yourself).");
     Bridge = c.Bind("Dev", "Bridge", false, new ConfigDescription("For testing: run commands from BepInEx/config/SchemePicker/dev-cmd.txt.", null, "Advanced"));
   }
 }

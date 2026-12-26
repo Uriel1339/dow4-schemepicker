@@ -1,4 +1,5 @@
 bin/
+*.local.cs
 obj/
 release/
 # Release output and the Nexus kit stay local; only the packager is in the repo.

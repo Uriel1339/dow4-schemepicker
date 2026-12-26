@@ -2,13 +2,20 @@
   <PropertyGroup>
     <AssemblyName>DoW4.SchemePicker</AssemblyName>
     <RootNamespace>DoW4.SchemePicker</RootNamespace>
-    <Version>0.3.1</Version>
+    <Version>0.4.0</Version>
     <Product>DoW4 Scheme Picker</Product>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="SpaceMaps.local.cs" Condition="'$(Dev)' != 'true'" />
+    <Compile Remove="SpaceMaps.cs" Condition="'$(Dev)' == 'true'" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- The game's texts: names of its own schemes (subfaction_<id>). -->
     <Reference Include="KingArt.localization.Internal"><HintPath>$(Interop)\KingArt.localization.Internal.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.localization.Public"><HintPath>$(Interop)\KingArt.localization.Public.dll</HintPath><Private>false</Private></Reference>
+    <!-- Whether the game is loading a battle (Random army waits then). -->
+    <Reference Include="Dow4.Application.Interface"><HintPath>$(Interop)\Dow4.Application.Interface.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 </Project>
